@@ -1,0 +1,78 @@
+import { today } from './forms';
+import type { AppState } from './types';
+
+export const sampleState: AppState = {
+  customers: [
+    {
+      id: 'cust-orbit',
+      name: 'Orbit Studio',
+      owner: 'Nina Cole',
+      stage: 'active',
+      defaultRate: 165,
+      focus: 'Website refresh and offer positioning for spring launch.',
+    },
+    {
+      id: 'cust-field',
+      name: 'Fieldhouse Health',
+      owner: 'Marcus Lee',
+      stage: 'active',
+      defaultRate: 185,
+      focus: 'Lead-gen landing page experiments and retention campaign cleanup.',
+    },
+    {
+      id: 'cust-moss',
+      name: 'Moss & North',
+      owner: 'Ava Patel',
+      stage: 'at-risk',
+      defaultRate: 140,
+      focus: 'Dormant brand system support account that needs a reactivation angle.',
+    },
+  ],
+  entries: [
+    {
+      id: 'entry-1',
+      customerId: 'cust-orbit',
+      date: today,
+      title: 'Mapped homepage story blocks for the relaunch landing page',
+      minutes: 90,
+      billable: true,
+      rate: 165,
+      tags: ['positioning', 'homepage'],
+      billedAt: null,
+    },
+    {
+      id: 'entry-2',
+      customerId: 'cust-field',
+      date: today,
+      title: 'Reviewed campaign drop-off and drafted retention test ideas',
+      minutes: 75,
+      billable: true,
+      rate: 185,
+      tags: ['retention', 'ads'],
+      billedAt: null,
+    },
+    {
+      id: 'entry-3',
+      customerId: 'cust-moss',
+      date: new Date(Date.now() - 16 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      title: 'Prepared reactivation notes and win-back concept',
+      minutes: 45,
+      billable: false,
+      rate: 140,
+      tags: ['reactivation', 'strategy'],
+      billedAt: null,
+    },
+    {
+      id: 'entry-4',
+      customerId: 'cust-orbit',
+      date: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      title: 'Aligned pricing page copy with the new offer ladder',
+      minutes: 120,
+      billable: true,
+      rate: 165,
+      tags: ['pricing', 'upsell'],
+      billedAt: null,
+    },
+  ],
+  invoices: [],
+};
