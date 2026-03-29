@@ -2,8 +2,10 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { initialCustomerForm, initialEntryForm, type CustomerForm, type EntryForm } from './domain/forms';
 import { sampleState } from './domain/sample-data';
 import {
+  buildAiJobSummaryText,
   buildInvoiceSummary,
   buildCustomerStorySummary,
+  countPhotoEvidence,
   diffDays,
   getBillingQueue,
   getCustomerInsight,
@@ -20,6 +22,34 @@ import {
 import { loadState, persistState } from './domain/storage';
 import type { AppState, Customer, CustomerStage, InvoiceSnapshot, WorkEntry } from './domain/types';
 
+function parsePhotoEvidence(photoLines: string, date: string) {
+  return photoLines
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [labelPart, ...focusParts] = line.split('|');
+      const label = labelPart?.trim() ?? '';
+      const focus = focusParts.join('|').trim();
+
+      return {
+        id: makeId('photo'),
+        label,
+        focus: focus || label,
+        takenAt: `${date}T12:00:00.000Z`,
+      };
+    });
+}
+
+function createEntryFormForCustomer(customerId: string, customers: Customer[]) {
+  const customer = customers.find((candidate) => candidate.id === customerId);
+
+  return {
+    ...initialEntryForm(customerId),
+    jobsite: customer?.siteName ?? '',
+  };
+}
+
 function getInitialState() {
   const state = loadState();
   const firstCustomerId = state.customers[0]?.id ?? '';
@@ -27,7 +57,7 @@ function getInitialState() {
   return {
     state,
     selectedCustomerId: firstCustomerId,
-    entryForm: initialEntryForm(firstCustomerId),
+    entryForm: createEntryFormForCustomer(firstCustomerId, state.customers),
   };
 }
 
@@ -39,6 +69,7 @@ export default function App() {
   const [selectedCustomerId, setSelectedCustomerId] = useState(initialState.selectedCustomerId);
   const [copiedSummaryId, setCopiedSummaryId] = useState<string | null>(null);
   const [copiedStoryId, setCopiedStoryId] = useState<string | null>(null);
+  const [copiedAiBriefId, setCopiedAiBriefId] = useState<string | null>(null);
 
   useEffect(() => {
     persistState(state);
@@ -46,7 +77,7 @@ export default function App() {
 
   useEffect(() => {
     if (!state.customers.some((customer) => customer.id === entryForm.customerId)) {
-      setEntryForm(initialEntryForm(state.customers[0]?.id ?? ''));
+      setEntryForm(createEntryFormForCustomer(state.customers[0]?.id ?? '', state.customers));
     }
   }, [entryForm.customerId, state.customers]);
 
@@ -71,8 +102,8 @@ export default function App() {
   const selectedCustomer = selectedCustomerInsight.customer ?? state.customers[0] ?? null;
   const selectedCustomerEntries = selectedCustomerInsight.entries;
   const selectedCustomerBillableMinutes = selectedCustomerInsight.billableMinutes;
-  const selectedCustomerUnbilledMinutes = selectedCustomerInsight.unbilledMinutes;
   const selectedCustomerUnbilledValue = selectedCustomerInsight.unbilledValue;
+  const selectedCustomerPhotoCount = selectedCustomerInsight.photoCount;
   const hasCustomers = state.customers.length > 0;
   const parsedCustomerRate = Number(customerForm.defaultRate);
   const parsedEntryMinutes = Number(entryForm.minutes);
@@ -83,12 +114,19 @@ export default function App() {
   const canSubmitCustomer =
     customerForm.name.trim().length > 0 &&
     customerForm.owner.trim().length > 0 &&
+    customerForm.siteName.trim().length > 0 &&
+    customerForm.siteAddress.trim().length > 0 &&
     Number.isFinite(parsedCustomerRate) &&
     parsedCustomerRate > 0;
   const canSubmitEntry =
     hasCustomers &&
     Boolean(selectedEntryCustomer) &&
     entryForm.title.trim().length > 0 &&
+    entryForm.jobsite.trim().length > 0 &&
+    entryForm.scope.trim().length > 0 &&
+    entryForm.siteStatus.trim().length > 0 &&
+    entryForm.nextStep.trim().length > 0 &&
+    parsePhotoEvidence(entryForm.photos, entryForm.date).length > 0 &&
     Number.isFinite(parsedEntryMinutes) &&
     parsedEntryMinutes > 0 &&
     Number.isFinite(parsedEntryRate) &&
@@ -104,6 +142,9 @@ export default function App() {
       stage: customerForm.stage,
       defaultRate: Number(customerForm.defaultRate),
       focus: customerForm.focus.trim(),
+      siteName: customerForm.siteName.trim(),
+      siteAddress: customerForm.siteAddress.trim(),
+      accessNotes: customerForm.accessNotes.trim(),
     };
 
     if (!canSubmitCustomer) {
@@ -116,7 +157,7 @@ export default function App() {
     }));
     setSelectedCustomerId(customer.id);
     setCustomerForm(initialCustomerForm);
-    setEntryForm(initialEntryForm(customer.id));
+    setEntryForm(createEntryFormForCustomer(customer.id, [customer, ...state.customers]));
   }
 
   function submitEntry(event: FormEvent<HTMLFormElement>) {
@@ -138,6 +179,11 @@ export default function App() {
         .split(',')
         .map((tag) => tag.trim())
         .filter(Boolean),
+      jobsite: entryForm.jobsite.trim(),
+      scope: entryForm.scope.trim(),
+      siteStatus: entryForm.siteStatus.trim(),
+      nextStep: entryForm.nextStep.trim(),
+      photos: parsePhotoEvidence(entryForm.photos, entryForm.date),
       billedAt: null,
     };
 
@@ -146,7 +192,7 @@ export default function App() {
       entries: [entry, ...current.entries],
     }));
     setSelectedCustomerId(entry.customerId);
-    setEntryForm(initialEntryForm(entryForm.customerId));
+    setEntryForm(createEntryFormForCustomer(entryForm.customerId, state.customers));
   }
 
   function updateCustomer(customerId: string, updates: Partial<Customer>) {
@@ -220,13 +266,30 @@ export default function App() {
     }, 1800);
   }
 
+  async function copyAiBrief(customerId: string) {
+    const customer = customerMap.get(customerId);
+    const report = customerReports.find((candidate) => candidate.customerId === customerId);
+    const entries = entriesByCustomer[customerId] ?? [];
+
+    if (!customer || !report || typeof navigator === 'undefined' || !navigator.clipboard) {
+      return;
+    }
+
+    await navigator.clipboard.writeText(buildAiJobSummaryText(customer, report, entries));
+    setCopiedAiBriefId(customerId);
+    window.setTimeout(() => {
+      setCopiedAiBriefId((current) => (current === customerId ? null : current));
+    }, 1800);
+  }
+
   function resetSampleData() {
     setState(sampleState);
     setCustomerForm(initialCustomerForm);
-    setEntryForm(initialEntryForm(sampleState.customers[0]?.id ?? ''));
+    setEntryForm(createEntryFormForCustomer(sampleState.customers[0]?.id ?? '', sampleState.customers));
     setSelectedCustomerId(sampleState.customers[0]?.id ?? '');
     setCopiedSummaryId(null);
     setCopiedStoryId(null);
+    setCopiedAiBriefId(null);
   }
 
   return (
@@ -234,10 +297,11 @@ export default function App() {
       <header className="hero">
         <div className="hero__copy">
           <p className="eyebrow">Story Ledger</p>
-          <h1>Track the work. Bill the work. Reuse the history to grow the account.</h1>
+          <h1>Track the job. Bill the job. Reuse the history to win the next one.</h1>
           <p className="hero__lede">
-            A narrow operating console for small service businesses that need daily logging,
-            invoice-ready summaries, and the first layer of customer follow-up signals.
+            A narrow operating console for remodelers, detailers, maintenance crews, and other
+            field-service operators who need daily logging, invoice-ready summaries, and simple
+            follow-up signals.
           </p>
         </div>
         <div className="hero__actions">
@@ -254,7 +318,7 @@ export default function App() {
           <strong>{metrics.activeCustomers}</strong>
         </article>
         <article className="stat-card">
-          <span>Tracked billable hours</span>
+          <span>Tracked labor hours</span>
           <strong>{metrics.trackedHours}</strong>
         </article>
         <article className="stat-card">
@@ -262,7 +326,7 @@ export default function App() {
           <strong>{money(metrics.unbilledValue)}</strong>
         </article>
         <article className="stat-card">
-          <span>Growth signals</span>
+          <span>Follow-up signals</span>
           <strong>{metrics.signalCount}</strong>
         </article>
       </section>
@@ -272,7 +336,7 @@ export default function App() {
           <div className="panel__heading">
             <div>
               <p className="eyebrow">Customers</p>
-              <h2>Create the account record once</h2>
+              <h2>Create the customer record once</h2>
             </div>
           </div>
 
@@ -284,11 +348,11 @@ export default function App() {
                 onChange={(event) =>
                   setCustomerForm((current) => ({ ...current, name: event.target.value }))
                 }
-                placeholder="Northwind Advisory"
+                placeholder="Parkside Dental"
               />
             </label>
             <label>
-              Primary owner
+              Primary contact
               <input
                 value={customerForm.owner}
                 onChange={(event) =>
@@ -297,6 +361,28 @@ export default function App() {
                 placeholder="Jamie Rivera"
               />
             </label>
+            <div className="form__row">
+              <label>
+                Primary jobsite
+                <input
+                  value={customerForm.siteName}
+                  onChange={(event) =>
+                    setCustomerForm((current) => ({ ...current, siteName: event.target.value }))
+                  }
+                  placeholder="Rivera residence"
+                />
+              </label>
+              <label>
+                Site address
+                <input
+                  value={customerForm.siteAddress}
+                  onChange={(event) =>
+                    setCustomerForm((current) => ({ ...current, siteAddress: event.target.value }))
+                  }
+                  placeholder="18 North Elm, Wheaton, IL"
+                />
+              </label>
+            </div>
             <div className="form__row">
               <label>
                 Stage
@@ -323,19 +409,30 @@ export default function App() {
                     setCustomerForm((current) => ({ ...current, defaultRate: event.target.value }))
                   }
                   inputMode="numeric"
-                  placeholder="150"
+                  placeholder="125"
                 />
               </label>
             </div>
             <label>
-              Current focus
+              Current scope
               <textarea
                 value={customerForm.focus}
                 onChange={(event) =>
                   setCustomerForm((current) => ({ ...current, focus: event.target.value }))
                 }
                 rows={3}
-                placeholder="What are they trying to achieve next?"
+                placeholder="Kitchen repaint, vacant-unit turnover, weekly fleet detail..."
+              />
+            </label>
+            <label>
+              Access and site notes
+              <textarea
+                value={customerForm.accessNotes}
+                onChange={(event) =>
+                  setCustomerForm((current) => ({ ...current, accessNotes: event.target.value }))
+                }
+                rows={3}
+                placeholder="Gate code, parking notes, floors to protect, arrival instructions..."
               />
             </label>
             <button className="primary-button" disabled={!canSubmitCustomer} type="submit">
@@ -366,13 +463,14 @@ export default function App() {
                   <div className="customer-card__top">
                     <div>
                       <h3>{customer.name}</h3>
-                      <p>{customer.owner}</p>
+                      <p>{customer.siteName || customer.owner}</p>
                     </div>
                     <span className={`badge badge--${customer.stage}`}>{customer.stage}</span>
                   </div>
                   <p>{customer.focus}</p>
                   <div className="customer-card__meta">
                     <span>{money(customer.defaultRate)}/hr default</span>
+                    <span>{customer.owner}</span>
                     <span>{customerEntries.length} logged entries</span>
                   </div>
                 </article>
@@ -385,7 +483,7 @@ export default function App() {
           <div className="panel__heading">
             <div>
               <p className="eyebrow">Daily logging</p>
-              <h2>Capture a work item in under a minute</h2>
+              <h2>Capture a field work item in under a minute</h2>
             </div>
           </div>
 
@@ -396,7 +494,13 @@ export default function App() {
                 disabled={!hasCustomers}
                 value={entryForm.customerId}
                 onChange={(event) =>
-                  setEntryForm((current) => ({ ...current, customerId: event.target.value }))
+                  setEntryForm((current) => ({
+                    ...current,
+                    customerId: event.target.value,
+                    jobsite:
+                      state.customers.find((customer) => customer.id === event.target.value)?.siteName ??
+                      current.jobsite,
+                  }))
                 }
               >
                 {state.customers.map((customer) => (
@@ -438,7 +542,43 @@ export default function App() {
                 onChange={(event) =>
                   setEntryForm((current) => ({ ...current, title: event.target.value }))
                 }
-                placeholder="Drafted ad angles for the win-back campaign"
+                placeholder="Finished cabinet doors, reset hardware, and cleaned the site"
+              />
+            </label>
+            <div className="form__row">
+              <label>
+                Jobsite
+                <input
+                  disabled={!hasCustomers}
+                  value={entryForm.jobsite}
+                  onChange={(event) =>
+                    setEntryForm((current) => ({ ...current, jobsite: event.target.value }))
+                  }
+                  placeholder={selectedEntryCustomer?.siteName || 'Front office, bay 2, unit 14...'}
+                />
+              </label>
+              <label>
+                Site status
+                <input
+                  disabled={!hasCustomers}
+                  value={entryForm.siteStatus}
+                  onChange={(event) =>
+                    setEntryForm((current) => ({ ...current, siteStatus: event.target.value }))
+                  }
+                  placeholder="Site cleaned, ready for owner review"
+                />
+              </label>
+            </div>
+            <label>
+              Scope completed
+              <textarea
+                disabled={!hasCustomers}
+                value={entryForm.scope}
+                onChange={(event) =>
+                  setEntryForm((current) => ({ ...current, scope: event.target.value }))
+                }
+                rows={3}
+                placeholder="What got done on site, what condition it was left in, and what changed."
               />
             </label>
             <div className="form__row">
@@ -462,10 +602,36 @@ export default function App() {
                   onChange={(event) =>
                     setEntryForm((current) => ({ ...current, tags: event.target.value }))
                   }
-                  placeholder="retention, offer, copy"
+                  placeholder="paint, detail, estimate"
                 />
               </label>
             </div>
+            <label>
+              Next step
+              <input
+                disabled={!hasCustomers}
+                value={entryForm.nextStep}
+                onChange={(event) =>
+                  setEntryForm((current) => ({ ...current, nextStep: event.target.value }))
+                }
+                placeholder="Schedule final walkthrough, send estimate, return for install..."
+              />
+            </label>
+            <label>
+              Photo evidence notes
+              <textarea
+                disabled={!hasCustomers}
+                value={entryForm.photos}
+                onChange={(event) =>
+                  setEntryForm((current) => ({ ...current, photos: event.target.value }))
+                }
+                rows={4}
+                placeholder={'before-kitchen | Masked floors before spray\nafter-kitchen | Final cabinet finish after cleanup'}
+              />
+            </label>
+            <p className="form-note">
+              One photo note per line. Use `label | what the photo proves`. Files can come later.
+            </p>
             <label className="toggle">
               <input
                 disabled={!hasCustomers}
@@ -478,7 +644,7 @@ export default function App() {
               Billable work
             </label>
             {!hasCustomers && (
-              <p className="form-note">Add the first customer record before logging work.</p>
+              <p className="form-note">Add the first customer before logging field work.</p>
             )}
             <button className="primary-button" disabled={!canSubmitEntry} type="submit">
               Log entry
@@ -494,16 +660,18 @@ export default function App() {
                     <div>
                       <h3>{entry.title}</h3>
                       <p>
-                        {customer?.name} • {entry.date}
+                        {customer?.name} • {entry.jobsite || customer?.siteName || 'No jobsite'} • {entry.date}
                       </p>
                     </div>
                     <span className={`badge ${entry.billable ? 'badge--billable' : 'badge--internal'}`}>
                       {entry.billable ? 'billable' : 'non-billable'}
                     </span>
                   </div>
+                  <p>{entry.scope}</p>
                   <div className="entry-card__meta">
                     <span>{hoursFromMinutes(entry.minutes)}h</span>
                     <span>{money(entry.rate)}/hr</span>
+                    <span>{entry.photos.length} photo notes</span>
                     <span>{entry.tags.join(', ') || 'untagged'}</span>
                   </div>
                 </article>
@@ -515,8 +683,8 @@ export default function App() {
         <section className="panel panel--wide">
           <div className="panel__heading">
             <div>
-              <p className="eyebrow">Account workspace</p>
-              <h2>Manage the customer record and recent story in one place</h2>
+              <p className="eyebrow">Field account workspace</p>
+              <h2>Manage the customer record and recent job story in one place</h2>
             </div>
           </div>
 
@@ -533,6 +701,10 @@ export default function App() {
                     <strong>{money(selectedCustomerUnbilledValue)}</strong>
                   </article>
                   <article className="detail-stat">
+                    <span>Proof logged</span>
+                    <strong>{selectedCustomerPhotoCount}</strong>
+                  </article>
+                  <article className="detail-stat">
                     <span>Last touch</span>
                     <strong>
                       {selectedCustomerEntries[0]
@@ -545,11 +717,40 @@ export default function App() {
                 <form className="form">
                   <div className="form__row">
                     <label>
-                      Primary owner
+                      Customer name
+                      <input
+                        value={selectedCustomer.name}
+                        onChange={(event) =>
+                          updateCustomer(selectedCustomer.id, { name: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Primary contact
                       <input
                         value={selectedCustomer.owner}
                         onChange={(event) =>
                           updateCustomer(selectedCustomer.id, { owner: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="form__row">
+                    <label>
+                      Primary jobsite
+                      <input
+                        value={selectedCustomer.siteName}
+                        onChange={(event) =>
+                          updateCustomer(selectedCustomer.id, { siteName: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Site address
+                      <input
+                        value={selectedCustomer.siteAddress}
+                        onChange={(event) =>
+                          updateCustomer(selectedCustomer.id, { siteAddress: event.target.value })
                         }
                       />
                     </label>
@@ -584,7 +785,17 @@ export default function App() {
                     />
                   </label>
                   <label>
-                    Current focus
+                    Access and site notes
+                    <textarea
+                      rows={3}
+                      value={selectedCustomer.accessNotes}
+                      onChange={(event) =>
+                        updateCustomer(selectedCustomer.id, { accessNotes: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Current scope
                     <textarea
                       rows={3}
                       value={selectedCustomer.focus}
@@ -598,7 +809,18 @@ export default function App() {
 
               <div className="stack">
                 <article className="summary-card">
-                  <p className="eyebrow">What the account is telling you</p>
+                  <p className="eyebrow">Jobsite record</p>
+                  <h3>{selectedCustomer.siteName || 'No primary jobsite yet'}</h3>
+                  <p>{selectedCustomer.siteAddress || 'Add the site address or area to keep field visits grounded.'}</p>
+                  <ul className="story-points">
+                    <li>{selectedCustomer.owner}</li>
+                    <li>{selectedCustomer.accessNotes || 'No access notes recorded yet.'}</li>
+                    <li>{selectedCustomerEntries.length} visits logged, {countPhotoEvidence(selectedCustomerEntries)} photo notes captured</li>
+                  </ul>
+                </article>
+
+                <article className="summary-card">
+                  <p className="eyebrow">What the work history is telling you</p>
                   <h3>{selectedCustomerReport?.headline ?? selectedCustomer.name}</h3>
                   <p>{selectedCustomerReport?.summary}</p>
                   {selectedCustomerReport && (
@@ -627,11 +849,39 @@ export default function App() {
                         onClick={() => copyCustomerStory(selectedCustomer.id)}
                         type="button"
                       >
-                        {copiedStoryId === selectedCustomer.id ? 'Copied story report' : 'Copy story report'}
+                        {copiedStoryId === selectedCustomer.id ? 'Copied service report' : 'Copy service report'}
                       </button>
                     </>
                   )}
                 </article>
+
+                {selectedCustomerReport && (
+                  <article className="summary-card">
+                    <p className="eyebrow">AI-ready brief</p>
+                    <h3>Structured job summary for later automation</h3>
+                    <p>
+                      This ships as deterministic JSON so a later backend or AI worker can reuse
+                      the field history without re-parsing freeform notes.
+                    </p>
+                    <textarea
+                      className="summary-output"
+                      readOnly
+                      rows={12}
+                      value={buildAiJobSummaryText(
+                        selectedCustomer,
+                        selectedCustomerReport,
+                        selectedCustomerEntries,
+                      )}
+                    />
+                    <button
+                      className="ghost-button"
+                      onClick={() => copyAiBrief(selectedCustomer.id)}
+                      type="button"
+                    >
+                      {copiedAiBriefId === selectedCustomer.id ? 'Copied AI brief' : 'Copy AI brief'}
+                    </button>
+                  </article>
+                )}
 
                 <div className="stack">
                   {selectedCustomerEntries.slice(0, 4).map((entry) => (
@@ -639,15 +889,20 @@ export default function App() {
                       <div className="entry-card__top">
                         <div>
                           <h3>{entry.title}</h3>
-                          <p>{entry.date}</p>
+                          <p>
+                            {entry.jobsite || selectedCustomer.siteName || 'No jobsite'} • {entry.date}
+                          </p>
                         </div>
                         <span className={`badge ${entry.billable ? 'badge--billable' : 'badge--internal'}`}>
                           {entry.billable ? 'billable' : 'non-billable'}
                         </span>
                       </div>
+                      <p>{entry.scope}</p>
                       <div className="entry-card__meta">
                         <span>{hoursFromMinutes(entry.minutes)}h</span>
-                        <span>{money(entry.rate)}/hr</span>
+                        <span>{entry.siteStatus || 'No site status'}</span>
+                        <span>{entry.nextStep || 'No next step logged'}</span>
+                        <span>{entry.photos.length} photo notes</span>
                         <span>{entry.tags.join(', ') || 'untagged'}</span>
                       </div>
                     </article>
@@ -658,7 +913,7 @@ export default function App() {
           ) : (
             <article className="empty-state">
               <h3>No customer selected</h3>
-              <p>Add a customer to start managing the account record.</p>
+              <p>Add a customer to start managing the field account record.</p>
             </article>
           )}
         </section>
@@ -667,7 +922,7 @@ export default function App() {
           <div className="panel__heading">
             <div>
               <p className="eyebrow">Billing queue</p>
-              <h2>Convert work history into invoice-ready summaries</h2>
+              <h2>Convert completed work into invoice-ready summaries</h2>
             </div>
           </div>
 
@@ -691,7 +946,7 @@ export default function App() {
                     {group.entries.map((entry) => (
                       <li key={entry.id}>
                         <span>
-                          {entry.date} • {entry.title}
+                          {entry.date} • {entry.title} {entry.jobsite ? `• ${entry.jobsite}` : ''}
                         </span>
                         <span>{money((entry.minutes / 60) * entry.rate)}</span>
                       </li>
@@ -721,7 +976,7 @@ export default function App() {
                       onClick={() => createInvoiceSnapshot(group.customer.id)}
                       type="button"
                     >
-                      Create invoice snapshot
+                      Create billing snapshot
                     </button>
                   </div>
                 </article>
@@ -735,7 +990,7 @@ export default function App() {
                 <div className="panel__heading">
                   <div>
                     <p className="eyebrow">Snapshot history</p>
-                    <h2>Closed billing moments</h2>
+                    <h2>Closed billing runs</h2>
                   </div>
                 </div>
                 {state.invoices.map((invoice) => (
@@ -758,8 +1013,8 @@ export default function App() {
         <section className="panel panel--wide">
           <div className="panel__heading">
             <div>
-              <p className="eyebrow">Customer story loop</p>
-              <h2>Use recent work to drive growth follow-up</h2>
+              <p className="eyebrow">Repeat-work loop</p>
+              <h2>Use recent work to drive follow-up and rebooking</h2>
             </div>
           </div>
 
@@ -767,7 +1022,7 @@ export default function App() {
             {customerReports.length === 0 ? (
               <article className="empty-state">
                 <h3>No signals yet</h3>
-                <p>Signals appear once customer history has enough activity to interpret.</p>
+                <p>Signals appear once a customer has enough work history to interpret.</p>
               </article>
             ) : (
               customerReports.map((report) => (
@@ -783,10 +1038,10 @@ export default function App() {
                 >
                   <p className="signal-card__label">
                     {report.momentum === 'expand'
-                      ? 'Upsell opening'
+                      ? 'Repeat-work opening'
                       : report.momentum === 'recover'
-                        ? 'Remarketing risk'
-                        : 'Account follow-up'}
+                        ? 'Dormant customer risk'
+                        : 'Customer follow-up'}
                   </p>
                   <h3>{customerMap.get(report.customerId)?.name}</h3>
                   <p>{report.summary}</p>

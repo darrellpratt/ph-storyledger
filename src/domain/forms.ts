@@ -6,6 +6,9 @@ export type CustomerForm = {
   stage: CustomerStage;
   defaultRate: string;
   focus: string;
+  siteName: string;
+  siteAddress: string;
+  accessNotes: string;
 };
 
 export type EntryForm = {
@@ -16,6 +19,11 @@ export type EntryForm = {
   billable: boolean;
   rate: string;
   tags: string;
+  jobsite: string;
+  scope: string;
+  siteStatus: string;
+  nextStep: string;
+  photos: string;
 };
 
 export const today = new Date().toISOString().slice(0, 10);
@@ -24,8 +32,11 @@ export const initialCustomerForm: CustomerForm = {
   name: '',
   owner: '',
   stage: 'lead',
-  defaultRate: '150',
+  defaultRate: '125',
   focus: '',
+  siteName: '',
+  siteAddress: '',
+  accessNotes: '',
 };
 
 export function initialEntryForm(customerId: string): EntryForm {
@@ -37,5 +48,10 @@ export function initialEntryForm(customerId: string): EntryForm {
     billable: true,
     rate: '',
     tags: '',
+    jobsite: '',
+    scope: '',
+    siteStatus: '',
+    nextStep: '',
+    photos: '',
   };
 }

@@ -7,6 +7,16 @@ export type Customer = {
   stage: CustomerStage;
   defaultRate: number;
   focus: string;
+  siteName: string;
+  siteAddress: string;
+  accessNotes: string;
+};
+
+export type PhotoEvidence = {
+  id: string;
+  label: string;
+  focus: string;
+  takenAt: string;
 };
 
 export type WorkEntry = {
@@ -18,6 +28,11 @@ export type WorkEntry = {
   billable: boolean;
   rate: number;
   tags: string[];
+  jobsite: string;
+  scope: string;
+  siteStatus: string;
+  nextStep: string;
+  photos: PhotoEvidence[];
   billedAt: string | null;
 };
 
@@ -58,6 +73,48 @@ export type CustomerStoryReport = {
   periodLabel: string;
 };
 
+export type AiJobSummary = {
+  customer: {
+    id: string;
+    name: string;
+    owner: string;
+    stage: CustomerStage;
+  };
+  jobsite: {
+    name: string;
+    address: string;
+    accessNotes: string;
+  };
+  reportingWindow: string;
+  story: {
+    momentum: CustomerStoryReport['momentum'];
+    headline: string;
+    summary: string;
+    nextAction: string;
+    proofPoints: string[];
+    themes: string[];
+  };
+  billing: {
+    openBillableHours: number;
+    openBillableAmount: number;
+    totalTrackedHours: number;
+  };
+  recentEntries: Array<{
+    id: string;
+    date: string;
+    title: string;
+    billable: boolean;
+    hours: number;
+    rate: number;
+    jobsite: string;
+    scope: string;
+    siteStatus: string;
+    nextStep: string;
+    tags: string[];
+    photoProof: string[];
+  }>;
+};
+
 export type BillingGroup = {
   customer: Customer;
   entries: WorkEntry[];
@@ -71,5 +128,6 @@ export type CustomerInsight = {
   billableMinutes: number;
   unbilledMinutes: number;
   unbilledValue: number;
+  photoCount: number;
   themes: string[];
 };
