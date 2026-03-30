@@ -1,4 +1,5 @@
 import type {
+  AiJobSummary,
   AppState,
   BillingGroup,
   Customer,
@@ -38,17 +39,19 @@ export function buildInvoiceSummary(
 ) {
   const sortedEntries = sortEntriesByDateDesc(entries);
   const dateRange = getEntryDateRangeLabel(sortedEntries);
-  const lines = entries.map((entry) => {
+  const lines = sortedEntries.map((entry) => {
     const lineHours = hoursFromMinutes(entry.minutes);
     const lineAmount = money((entry.minutes / 60) * entry.rate);
-    return `- ${entry.date}: ${entry.title} (${lineHours}h @ ${money(entry.rate)}/hr) ${lineAmount}`;
+    const jobsiteLabel = entry.jobsite ? ` @ ${entry.jobsite}` : '';
+    return `- ${entry.date}: ${entry.title}${jobsiteLabel} (${lineHours}h @ ${money(entry.rate)}/hr) ${lineAmount}`;
   });
 
   return [
     `Invoice summary for ${customer.name}`,
     `Primary contact: ${customer.owner}`,
+    `Jobsite: ${customer.siteName || 'No jobsite recorded'}`,
     `Billing window: ${dateRange}`,
-    `Current focus: ${customer.focus || 'No focus recorded'}`,
+    `Current scope: ${customer.focus || 'No scope recorded'}`,
     '',
     ...lines,
     '',
@@ -70,6 +73,10 @@ export function sortEntriesByDateDesc(entries: WorkEntry[]) {
 
 export function getRecentEntries(entries: WorkEntry[], limit = 6) {
   return sortEntriesByDateDesc(entries).slice(0, limit);
+}
+
+export function countPhotoEvidence(entries: WorkEntry[]) {
+  return entries.reduce((sum, entry) => sum + entry.photos.length, 0);
 }
 
 function getEntryDateRangeLabel(entries: WorkEntry[]) {
@@ -148,13 +155,14 @@ export function getCustomerReport(state: AppState, customerId: string): Customer
     return {
       customerId: customer.id,
       momentum: 'steady',
-      headline: `${customer.name} has no delivery story yet`,
-      summary: `No work has been logged for ${customer.name}. Start with the first scoped delivery or relationship touchpoint so billing and follow-up can build from real history.`,
-      nextAction: 'Log the first scoped work item or check-in against this customer.',
+      headline: `${customer.name} has no job history yet`,
+      summary: `No work has been logged for ${customer.name}. Start with the first completed visit, estimate follow-up, or site touchpoint so billing and repeat-work follow-up can build from real history.`,
+      nextAction: 'Log the first completed work item, estimate visit, or customer check-in.',
       proofPoints: [
         `Stage: ${customer.stage}`,
         `Default rate: ${money(customer.defaultRate)}/hr`,
-        `Focus: ${customer.focus || 'No focus recorded'}`,
+        `Primary jobsite: ${customer.siteName || 'No jobsite recorded'}`,
+        `Current scope: ${customer.focus || 'No scope recorded'}`,
       ],
       themes: [],
       lastTouchDays: null,
@@ -169,12 +177,13 @@ export function getCustomerReport(state: AppState, customerId: string): Customer
     return {
       customerId: customer.id,
       momentum: 'recover',
-      headline: `${customer.name} needs a reactivation move`,
-      summary: `${customer.name} has gone ${lastTouchDays} days without a touch while the account still reflects ${totalHours} hours of prior delivery. Use the existing work to reopen a concrete conversation.`,
-      nextAction: `Send a check-in anchored in ${themes.join(', ') || 'the latest delivered work'} and offer a low-friction next step.`,
+      headline: `${customer.name} needs a follow-up call`,
+      summary: `${customer.name} has gone ${lastTouchDays} days without a touch while the account still reflects ${totalHours} hours of prior field work. Use the existing job history to reopen a concrete conversation.`,
+      nextAction: `Send a check-in anchored in ${themes.join(', ') || 'the latest completed work'} and offer a low-friction next service step.`,
       proofPoints: [
         `${totalHours} total logged hours across ${entries.length} entries`,
-        `${nonBillableHours} non-billable hours suggest relationship maintenance work`,
+        `${nonBillableHours} non-billable hours suggest estimate or follow-up work`,
+        `${countPhotoEvidence(entries)} photo evidence notes captured`,
         `Most recent activity window: ${periodLabel}`,
       ],
       themes,
@@ -190,12 +199,13 @@ export function getCustomerReport(state: AppState, customerId: string): Customer
     return {
       customerId: customer.id,
       momentum: 'expand',
-      headline: `${customer.name} has expansion momentum`,
-      summary: `${customer.name} has recent delivery traction with ${billableHours} billable hours logged in the latest work window. Package the momentum into the next upsell or scope expansion conversation.`,
-      nextAction: `Propose a follow-on package around ${themes.join(', ') || 'the strongest recent work theme'}.`,
+      headline: `${customer.name} is ready for the next job`,
+      summary: `${customer.name} has recent field traction with ${billableHours} billable hours logged in the latest work window. Turn that momentum into a repeat booking, maintenance plan, or adjacent service offer.`,
+      nextAction: `Propose a follow-on job around ${themes.join(', ') || 'the strongest recent work theme'}.`,
       proofPoints: [
         `${openBillableHours} unbilled hours currently open`,
         `${money(openBillableAmount)} still available to invoice`,
+        `${countPhotoEvidence(entries)} proof photos logged across recent visits`,
         `Recent work window: ${periodLabel}`,
       ],
       themes,
@@ -210,12 +220,13 @@ export function getCustomerReport(state: AppState, customerId: string): Customer
   return {
     customerId: customer.id,
     momentum: 'steady',
-    headline: `${customer.name} is in a maintain-and-convert phase`,
-    summary: `${customer.name} has enough recent history to support both billing and account management, but the account still needs a clear next commercial move.`,
-    nextAction: `Turn ${themes.join(', ') || 'recent delivery'} into a defined next step or retainer conversation.`,
+    headline: `${customer.name} is in a maintain-and-book-again phase`,
+    summary: `${customer.name} has enough recent history to support both billing and customer management, but the account still needs a clear next service move.`,
+    nextAction: `Turn ${themes.join(', ') || 'recent field work'} into a defined next step, maintenance reminder, or follow-on estimate.`,
     proofPoints: [
       `${billableHours} billable hours and ${nonBillableHours} non-billable hours logged`,
       `${money(openBillableAmount)} remains unbilled`,
+      `${countPhotoEvidence(entries)} photo evidence notes on file`,
       `Recent work window: ${periodLabel}`,
     ],
     themes,
@@ -239,7 +250,7 @@ export function getCustomerReports(state: AppState): CustomerStoryReport[] {
 
 export function buildCustomerStorySummary(customer: Customer, report: CustomerStoryReport) {
   return [
-    `${customer.name} story report`,
+    `${customer.name} service story report`,
     `Primary contact: ${customer.owner}`,
     `Stage: ${customer.stage}`,
     `Momentum: ${report.momentum}`,
@@ -258,28 +269,82 @@ export function buildCustomerStorySummary(customer: Customer, report: CustomerSt
   ].join('\n');
 }
 
+export function buildAiJobSummary(
+  customer: Customer,
+  report: CustomerStoryReport,
+  entries: WorkEntry[],
+): AiJobSummary {
+  return {
+    customer: {
+      id: customer.id,
+      name: customer.name,
+      owner: customer.owner,
+      stage: customer.stage,
+    },
+    jobsite: {
+      name: customer.siteName,
+      address: customer.siteAddress,
+      accessNotes: customer.accessNotes,
+    },
+    reportingWindow: report.periodLabel,
+    story: {
+      momentum: report.momentum,
+      headline: report.headline,
+      summary: report.summary,
+      nextAction: report.nextAction,
+      proofPoints: report.proofPoints,
+      themes: report.themes,
+    },
+    billing: {
+      openBillableHours: report.openBillableHours,
+      openBillableAmount: report.openBillableAmount,
+      totalTrackedHours: report.totalHours,
+    },
+    recentEntries: sortEntriesByDateDesc(entries).slice(0, 5).map((entry) => ({
+      id: entry.id,
+      date: entry.date,
+      title: entry.title,
+      billable: entry.billable,
+      hours: hoursFromMinutes(entry.minutes),
+      rate: entry.rate,
+      jobsite: entry.jobsite,
+      scope: entry.scope,
+      siteStatus: entry.siteStatus,
+      nextStep: entry.nextStep,
+      tags: entry.tags,
+      photoProof: entry.photos.map((photo) => `${photo.label}: ${photo.focus}`),
+    })),
+  };
+}
+
+export function buildAiJobSummaryText(
+  customer: Customer,
+  report: CustomerStoryReport,
+  entries: WorkEntry[],
+) {
+  return JSON.stringify(buildAiJobSummary(customer, report, entries), null, 2);
+}
+
 export function getSignals(state: AppState): CustomerSignal[] {
   return getCustomerReports(state)
     .filter((report) => report.momentum !== 'steady')
     .map((report) => ({
       customerId: report.customerId,
-      label: report.momentum === 'expand' ? 'Upsell opening' : 'Remarketing risk',
+      label: report.momentum === 'expand' ? 'Repeat-work opening' : 'Dormant customer risk',
       detail: report.nextAction,
       tone: report.momentum === 'expand' ? 'good' : 'warn',
     }));
 }
 
 export function getMetrics(state: AppState, signals: CustomerSignal[]) {
-  const billableMinutes = state.entries
-    .filter((entry) => entry.billable)
-    .reduce((sum, entry) => sum + entry.minutes, 0);
+  const trackedMinutes = state.entries.reduce((sum, entry) => sum + entry.minutes, 0);
   const unbilledValue = state.entries
     .filter((entry) => entry.billable && !entry.billedAt)
     .reduce((sum, entry) => sum + (entry.minutes / 60) * entry.rate, 0);
 
   return {
     activeCustomers: state.customers.filter((customer) => customer.stage === 'active').length,
-    trackedHours: hoursFromMinutes(billableMinutes),
+    trackedHours: hoursFromMinutes(trackedMinutes),
     unbilledValue,
     signalCount: signals.length,
   };
@@ -295,6 +360,7 @@ export function getCustomerInsight(state: AppState, customerId: string): Custome
       billableMinutes: 0,
       unbilledMinutes: 0,
       unbilledValue: 0,
+      photoCount: 0,
       themes: [],
     };
   }
@@ -316,6 +382,7 @@ export function getCustomerInsight(state: AppState, customerId: string): Custome
     billableMinutes,
     unbilledMinutes,
     unbilledValue,
+    photoCount: countPhotoEvidence(entries),
     themes: summarizeTags(entries, 3),
   };
 }
